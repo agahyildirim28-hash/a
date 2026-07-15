@@ -1,0 +1,20 @@
+{
+  "name": "adoyen-insaat",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Adoyen Gayrimenkul & İnşaat — Bulancak / Giresun. Dark, engineering-driven corporate site with a Three.js smart-building hero.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "gsap": "^3.12.5",
+    "lenis": "^1.1.14",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.11"
+  }
+}
