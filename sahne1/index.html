@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yusuf Masalı Sahne 1</title>
+<style>
+  /* Tek sahne, siyah zemin, 16:9 sahne alanı ortada; kontroller altta, film karesinde yazı yok. */
+  :root {
+    --bg: #07090c;
+    --panel: #11151b;
+    --line: #232a33;
+    --ink: #c9d3dc;
+    --muted: #7d8996;
+    --accent: #8fb4c9;
+    --display: "Newsreader", Georgia, serif;
+    --body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; }
+  #stage { width: min(100%, calc((100vh - 110px) * 16 / 9)); aspect-ratio: 16 / 9; background: #000; position: relative; overflow: hidden; border-radius: 4px; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #bar { width: min(100%, calc((100vh - 110px) * 16 / 9)); display: flex; align-items: center; gap: 12px; }
+  button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #track { flex: 1; height: 6px; background: var(--line); border-radius: 3px; position: relative; cursor: pointer; }
+  #fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent); border-radius: 3px; }
+  .tick { position: absolute; top: -3px; width: 2px; height: 12px; background: var(--muted); opacity: .6; }
+  #time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 84px; text-align: right; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
+<div id="bar">
+  <button id="play" type="button">Duraklat</button>
+  <button id="restart" type="button">Başa al</button>
+  <div id="track" role="slider" aria-label="Süre" tabindex="0"><div id="fill"></div></div>
+  <div id="time">0:00 / 1:09</div>
+</div>
+
+<script>
+const W = 1920, H = 1080, FPS = 12, FADE = 1.4;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+
+// Kadrajlar: z = yakınlaşma, cx/cy = pencerenin merkezi (görselin oranı olarak)
+const shots = [
+  { src: 'k1.jpg',     dur: 15, z0: 1.00, z1: 1.20, x0: .50, x1: .52, y0: .52, y1: .48, fx: 'dust' },
+  { src: 'k2.jpg',     dur: 12, z0: 1.05, z1: 1.22, x0: .42, x1: .56, y0: .64, y1: .60, fx: 'dust' },
+  { src: 'k3.jpg',     dur: 15, z0: 1.00, z1: 1.22, x0: .50, x1: .50, y0: .46, y1: .60, fx: 'ash' },
+  { src: 'k4.jpg',     dur: 12, z0: 1.00, z1: 1.28, x0: .30, x1: .68, y0: .56, y1: .58, fx: 'ash' },
+  { src: 'sivekar.jpg',dur: 15, z0: 1.00, z1: 1.12, x0: .42, x1: .46, y0: .30, y1: .46, fx: 'snow' },
+];
+let start = 0; shots.forEach(s => { s.t0 = start; start += s.dur; });
+const TOTAL = start;
+
+shots.forEach(s => { s.img = new Image(); s.img.src = s.src; });
+
+// Seeded rastgele: aynı kare her zaman aynı titremeyi verir
+function rnd(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+// Parçacıklar
+const parts = Array.from({ length: 140 }, (_, i) => ({ x: rnd(i), y: rnd(i + 99), r: .8 + rnd(i + 7) * 3.2, s: .4 + rnd(i + 3), d: rnd(i + 55) - .5 }));
+// Grenli doku
+const grain = document.createElement('canvas'); grain.width = grain.height = 256;
+(function () { const g = grain.getContext('2d'), d = g.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i+1] = d.data[i+2] = v; d.data[i+3] = 26; }
+  g.putImageData(d, 0, 0); })();
+
+function drawShot(s, lt, f, alpha) {
+  const img = s.img; if (!img.complete || !img.naturalWidth) return;
+  const k = Math.min(1, Math.max(0, lt / s.dur)), e = ease(k);
+  const z = lerp(s.z0, s.z1, e);
+  const sw = img.naturalWidth / z, sh = sw * 9 / 16;
+  // Stop motion titremesi: her karede çok küçük kayma ve dönme
+  const jx = (rnd(f) - .5) * 5, jy = (rnd(f + 1000) - .5) * 5, jr = (rnd(f + 2000) - .5) * .0016;
+  let cx = lerp(s.x0, s.x1, e) * img.naturalWidth, cy = lerp(s.y0, s.y1, e) * img.naturalHeight;
+  let sx = Math.min(Math.max(cx - sw / 2, 0), img.naturalWidth - sw);
+  let sy = Math.min(Math.max(cy - sh / 2, 0), img.naturalHeight - sh);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(W / 2 + jx, H / 2 + jy); ctx.rotate(jr); ctx.scale(1.02, 1.02);
+  ctx.drawImage(img, sx, sy, sw, sh, -W / 2, -H / 2, W, H);
+  ctx.restore();
+  // Parçacıklar (pamuk kar, toz, kül)
+  ctx.save(); ctx.globalAlpha = alpha;
+  const tt = f / FPS;
+  for (const p of parts) {
+    let x, y, a;
+    if (s.fx === 'snow') { x = (p.x + Math.sin(tt * .6 + p.d * 9) * .02 + tt * .012 * p.d) % 1; y = (p.y + tt * .045 * p.s) % 1; a = .55; }
+    else if (s.fx === 'ash') { x = (p.x + tt * .02 * p.s) % 1; y = (p.y - tt * .012 * p.s + 1) % 1; a = .30; }
+    else { x = (p.x + tt * .006 * p.d + 1) % 1; y = (p.y - tt * .008 * p.s + 1) % 1; a = .35; }
+    x = (x + 1) % 1; y = (y + 1) % 1;
+    ctx.fillStyle = `rgba(225,238,248,${a * (.4 + p.s * .5)})`;
+    ctx.beginPath(); ctx.arc(x * W, y * H, p.r * (s.fx === 'snow' ? 1.5 : 1), 0, 6.283); ctx.fill();
+  }
+  ctx.restore();
+}
+
+let playing = true, tNow = 0, last = performance.now();
+function render(t) {
+  const f = Math.floor(t * FPS), tq = f / FPS; // 12 kare/sn'ye sabitle
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  shots.forEach((s, i) => {
+    const lt = tq - s.t0;
+    if (lt < -FADE || lt > s.dur + FADE) return;
+    let a = 1;
+    if (i > 0 || true) { const fi = Math.min(1, Math.max(0, (lt + 0) / FADE)); if (i === 0 && lt < FADE) a = fi; else if (lt < FADE) a = fi; }
+    const fo = Math.min(1, Math.max(0, (s.dur - lt) / FADE)); if (i < shots.length - 1 || lt > s.dur - FADE) a = Math.min(a, fo);
+    if (a > 0) drawShot(s, Math.max(0, Math.min(lt, s.dur)), f, a);
+  });
+  // Film greni + hafif kenar karartma
+  ctx.globalCompositeOperation = 'overlay';
+  ctx.drawImage(grain, -Math.floor(rnd(f) * 256), -Math.floor(rnd(f + 7) * 256), W + 256, H + 256);
+  ctx.globalCompositeOperation = 'source-over';
+  const g = ctx.createRadialGradient(W / 2, H / 2, H * .45, W / 2, H / 2, H * 1.05);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.45)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+
+const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const fill = document.getElementById('fill'), time = document.getElementById('time'), track = document.getElementById('track'), playBtn = document.getElementById('play');
+shots.forEach(s => { if (s.t0 > 0) { const d = document.createElement('div'); d.className = 'tick'; d.style.left = (s.t0 / TOTAL * 100) + '%'; track.appendChild(d); } });
+time.textContent = '0:00 / ' + fmt(TOTAL);
+
+function loop(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (playing) { tNow += dt; if (tNow >= TOTAL) { tNow = TOTAL; playing = false; playBtn.textContent = 'Yeniden oynat'; } }
+  render(Math.min(tNow, TOTAL - .01));
+  fill.style.width = (tNow / TOTAL * 100) + '%'; time.textContent = fmt(tNow) + ' / ' + fmt(TOTAL);
+  requestAnimationFrame(loop);
+}
+playBtn.onclick = () => { if (tNow >= TOTAL) tNow = 0; playing = !playing; playBtn.textContent = playing ? 'Duraklat' : 'Oynat'; };
+document.getElementById('restart').onclick = () => { tNow = 0; playing = true; playBtn.textContent = 'Duraklat'; };
+function seek(e) { const r = track.getBoundingClientRect(); tNow = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * TOTAL; }
+track.addEventListener('click', seek);
+track.addEventListener('keydown', e => { if (e.key === 'ArrowRight') tNow = Math.min(TOTAL, tNow + 5); if (e.key === 'ArrowLeft') tNow = Math.max(0, tNow - 5); });
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
